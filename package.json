@@ -1,0 +1,25 @@
+{
+  "name": "rtl-subs",
+  "version": "0.1.0",
+  "description": "Check and repair Arabic, Persian, Urdu and Hebrew subtitles (SRT and WebVTT)",
+  "keywords": ["subtitles", "captions", "srt", "vtt", "webvtt", "arabic", "rtl", "bidi", "lint"],
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "types": "./src/index.d.ts",
+  "bin": {
+    "rtl-subs": "bin/rtl-subs.js"
+  },
+  "files": ["bin", "src"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/node.test.js"
+  }
+}

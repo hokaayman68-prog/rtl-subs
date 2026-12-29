@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rtl-subs</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f6f7f5, #151a18);
+    --panel: light-dark(#ffffff, #1e2522);
+    --ink: light-dark(#1b2420, #e8eeea);
+    --muted: light-dark(#5a6861, #9dada5);
+    --line: light-dark(#d5dcd7, #35403b);
+    --accent: light-dark(#0b6b4f, #5fd0a7);
+    --on-accent: light-dark(#ffffff, #0d1f18);
+    --error: light-dark(#b3261e, #ff9d94);
+    --warning: light-dark(#805300, #f0c069);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.65 "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif; }
+  main { max-width: 52rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  h1 { font-size: 1.9rem; line-height: 1.3; margin: 1.5rem 0 .5rem; text-wrap: balance; }
+  h2 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
+  p { margin: 0 0 1rem; color: var(--muted); max-width: 65ch; }
+  button { font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); padding: .45rem 1rem; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #drop { display: block; border: 2px dashed var(--line); border-radius: 10px; background: var(--panel); padding: 2.5rem 1rem; text-align: center; cursor: pointer; }
+  #drop.over, #drop:focus-within { border-color: var(--accent); }
+  #drop strong { display: block; font-size: 1.1rem; }
+  #drop span { color: var(--muted); }
+  input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  #sample { margin-top: .75rem; }
+  #result { margin-top: 2rem; }
+  .bar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; }
+  #summary { margin: .5rem 0 1rem; }
+  ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  li { display: grid; grid-template-columns: 9.5rem 1fr; gap: .25rem 1rem; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+  li .at { color: var(--muted); font-variant-numeric: tabular-nums; }
+  li .text { grid-column: 2; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+  .error { color: var(--error); }
+  .warning { color: var(--warning); }
+  @media (max-width: 32rem) { li { grid-template-columns: 1fr; } li .text { grid-column: 1; } }
+</style>
+</head>
+<body>
+<main>
+  <header><strong dir="ltr">rtl-subs</strong><button id="lang" type="button"></button></header>
+  <h1 data-t="title"></h1>
+  <p data-t="intro"></p>
+  <label id="drop">
+    <input id="file" type="file" accept=".srt,.vtt">
+    <strong data-t="drop"></strong><span data-t="private"></span>
+  </label>
+  <button id="sample" type="button" data-t="sample"></button>
+  <section id="result" aria-live="polite" hidden>
+    <div class="bar"><h2 id="name" dir="auto"></h2><button id="save" class="primary" type="button" data-t="save"></button></div>
+    <p id="summary"></p>
+    <ol id="issues"></ol>
+  </section>
+</main>
+<script type="module">
+  import { decode, fix, formatTime, lint, parse, stringify } from './src/index.js';
+
+  const T = {
+    ar: {
+      lang: 'English',
+      title: 'افحص ملف الترجمة وأصلحه',
+      intro: 'للترجمات العربية والفارسية والأردية والعبرية. يكشف الترميز الخاطئ والترقيم اللاتيني والأسطر الطويلة ومشاكل التوقيت، ثم يصلح ما يمكن إصلاحه.',
+      drop: 'اختر ملف SRT أو VTT أو اسحبه إلى هنا',
+      private: 'يبقى الملف على جهازك ولا يُرفع إلى أي مكان',
+      sample: 'جرّب ملفًا فيه أخطاء',
+      save: 'تنزيل الملف المُصلح',
+      none: 'لا توجد مشاكل.',
+      unread: 'لم نجد ترجمات في هذا الملف. تأكد أنه بصيغة SRT أو VTT.',
+      blocked: 'في الملف توقيتات لا يمكن قراءتها. صححها أولًا حتى لا يضيع أي نص.',
+      summary: (before, after) => `عدد الملاحظات: ${before}. يتبقى بعد الإصلاح: ${after}.`,
+      line: (n) => `سطر ${n}`,
+      rules: {
+        syntax: () => 'سطر لا يمكن قراءته',
+        'out-of-order': () => 'تبدأ قبل الترجمة السابقة',
+        overlap: (d) => `تتداخل مع السابقة لمدة ${d.ms} مللي ثانية`,
+        'bad-duration': () => 'تنتهي قبل أن تبدأ أو ليس لها مدة',
+        empty: () => 'بدون نص',
+        'too-short': (d) => `تظهر ${d.ms} مللي ثانية فقط`,
+        'too-long': (d) => `تظهر مدة طويلة: ${d.ms} مللي ثانية`,
+        'reading-speed': (d) => `سرعة القراءة عالية: ${d.cps} حرف في الثانية`,
+        'too-many-lines': (d) => `عدد الأسطر كبير: ${d.lines}`,
+        'line-length': (d) => `سطر طويل: ${d.length} حرف`,
+        mojibake: () => 'النص محفوظ بترميز خاطئ',
+        'presentation-forms': () => 'حروف مُشكّلة مسبقًا بدل الحروف العادية',
+        'latin-punctuation': () => 'علامة ترقيم لاتينية بعد نص عربي',
+        direction: () => 'قد يظهر ترتيب النص معكوسًا في بعض المشغلات',
+      },
+    },
+    en: {
+      lang: 'العربية',
+      title: 'Check and repair a subtitle file',
+      intro: 'For Arabic, Persian, Urdu and Hebrew subtitles. Finds wrong encodings, Latin punctuation, long lines and timing problems, then repairs what it can.',
+      drop: 'Choose an SRT or VTT file, or drop it here',
+      private: 'The file stays on your device and is never uploaded',
+      sample: 'Try a file with mistakes',
+      save: 'Download repaired file',
+      none: 'No problems found.',
+      unread: 'No subtitles found in this file. Check that it is SRT or VTT.',
+      blocked: 'Some timings cannot be read. Correct them first, so that no text is lost.',
+      summary: (before, after) => `Issues found: ${before}. Left after repair: ${after}.`,
+      line: (n) => `Line ${n}`,
+    },
+  };
+  const SAMPLE = `1
+00:00:01,000 --> 00:00:03,200
+مرحبا, هل تسمعني?
+
+2
+00:00:03,000 --> 00:00:06,500
+ذهبنا جميعا إلى المدينة القديمة في الصباح الباكر قبل شروق الشمس.
+
+3
+00:00:07,000 --> 00:00:09,000
+ÓáÇã Úáíßã
+
+4
+00:00:10,000 --> 00:00:10,400
+افتح Windows الآن!
+`;
+
+  const $ = (id) => document.getElementById(id);
+  let lang = 'ar';
+  let current = null;
+
+  function render() {
+    const t = T[lang];
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    for (const node of document.querySelectorAll('[data-t]')) node.textContent = t[node.dataset.t];
+    $('lang').textContent = t.lang;
+    $('lang').lang = lang === 'ar' ? 'en' : 'ar';
+    $('result').hidden = !current;
+    if (!current) return;
+
+    const { name, doc, issues, remaining } = current;
+    $('name').textContent = name;
+    const blocked = doc.errors.length > 0;
+    const empty = doc.cues.length === 0 && !blocked;
+    $('save').hidden = blocked || empty;
+    $('summary').textContent = empty
+      ? t.unread
+      : blocked
+        ? t.blocked
+        : issues.length === 0
+          ? t.none
+          : t.summary(issues.length, remaining);
+    $('issues').replaceChildren(
+      ...issues.map((issue) => {
+        const item = document.createElement('li');
+        const add = (className, text) => {
+          const span = document.createElement('span');
+          span.className = className;
+          span.dir = 'auto';
+          span.textContent = text;
+          item.append(span);
+        };
+        add('at', issue.cue ? `#${issue.cue}  ${formatTime(issue.start)}` : t.line(issue.line));
+        add(issue.severity, t.rules ? t.rules[issue.rule](issue.data) : issue.message);
+        if (issue.cue) add('text', doc.cues[issue.cue - 1].text);
+        return item;
+      }),
+    );
+  }
+
+  function load(name, bytes) {
+    const doc = parse(decode(bytes).text);
+    const fixed = fix(doc).doc;
+    current = { name, doc, fixed, issues: lint(doc), remaining: lint(fixed).length };
+    render();
+  }
+  const open = async (file) => file && load(file.name, new Uint8Array(await file.arrayBuffer()));
+
+  $('file').addEventListener('change', async (event) => {
+    await open(event.target.files[0]);
+    event.target.value = ''; // so the same file can be chosen again after an edit
+  });
+  $('sample').addEventListener('click', () => load('sample.srt', new TextEncoder().encode(SAMPLE)));
+  $('lang').addEventListener('click', () => {
+    lang = lang === 'ar' ? 'en' : 'ar';
+    render();
+  });
+  $('save').addEventListener('click', () => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([stringify(current.fixed)], { type: 'text/plain' }));
+    link.download = current.name.replace(/(\.[^.]*)?$/, '.fixed$1');
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+  // Cover the whole window, so a near miss does not make the browser open the file.
+  addEventListener('dragover', (event) => {
+    event.preventDefault();
+    $('drop').classList.add('over');
+  });
+  addEventListener('dragleave', () => $('drop').classList.remove('over'));
+  addEventListener('drop', (event) => {
+    event.preventDefault();
+    $('drop').classList.remove('over');
+    open(event.dataTransfer.files[0]);
+  });
+  render();
+</script>
+</body>
+</html>
